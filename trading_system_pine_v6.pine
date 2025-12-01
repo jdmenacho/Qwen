@@ -1,0 +1,327 @@
+//@version=6
+// Advanced Trading System with Multiple Confirmations
+// Author: Trading System Engineer
+// Description: Automated system that analyzes charts in real-time and generates trading signals based on multiple technical confirmations
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// INPUTS AND SETTINGS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+// General Settings
+enableSignals = input.bool(true, "Enable Trading Signals", group="General Settings")
+enableTargets = input.bool(true, "Show Target Levels", group="General Settings")
+enableLabels = input.bool(true, "Show Information Labels", group="General Settings")
+enableTable = input.bool(true, "Show Analysis Table", group="General Settings")
+enableRiskManagement = input.bool(true, "Enable Risk Management", group="General Settings")
+
+// Risk Management Settings
+capital = input.float(1000, "Capital Amount", minval=100, step=100, group="Risk Management")
+riskPercentage = input.float(2.0, "Risk Percentage (%)", minval=0.1, maxval=10, step=0.1, group="Risk Management")
+
+// Timeframe Settings
+averageCandlesPerMove = input.int(20, "Average Candles per Move", minval=5, maxval=100, group="Timeframe Settings")
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// TECHNICAL INDICATORS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+// TREND INDICATORS (3 confirmations)
+ema9 = ta.ema(close, 9)
+ema21 = ta.ema(close, 21)
+ema50 = ta.ema(close, 50)
+ema200 = ta.ema(close, 200)
+
+// MOMENTUM INDICATORS (4 confirmations)
+rsi = ta.rsi(close, 14)
+[macdLine, signalLine, histLine] = ta.macd(close, 12, 26, 9)
+stochK = ta.sma(ta.stoch(close, high, low, 14), 3)
+stochD = ta.sma(stochK, 3)
+
+// VOLATILITY AND VOLUME INDICATORS (3 confirmations)
+[bbUpper, bbMiddle, bbLower] = ta.bb(close, 20, 2)
+atr = ta.atr(14)
+volumeSma = ta.sma(volume, 20)
+volumeSpike = volume > volumeSma * 1.5
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// CANDLESTICK PATTERNS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+// Reversal candlestick patterns
+isHammer = low[2] < low[1] and low[2] < low and close[2] < open[2] and close > open and close > high[2]
+isShootingStar = high[2] > high[1] and high[2] > high and close[2] > open[2] and close < open and close < low[2]
+
+// Additional candlestick patterns
+isBullishEngulfing = close[1] < open[1] and close > open and close >= open[1] and open <= close[1] and (close - open) > (open[1] - close[1])
+isBearishEngulfing = close[1] > open[1] and close < open and open >= close[1] and close <= open[1] and (open - close) > (close[1] - open[1])
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// SIGNAL SCORING SYSTEM
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+// Calculate composite score (0-100%)
+var float bullishSignals = 0.0
+var float bearishSignals = 0.0
+
+bullishSignals := 0.0
+bearishSignals := 0.0
+
+// Confirmation 1: EMA Alignment
+if ema9 > ema21 and ema21 > ema50
+    bullishSignals := bullishSignals + 20
+else if ema9 < ema21 and ema21 < ema50
+    bearishSignals := bearishSignals + 20
+
+// Confirmation 2: RSI
+if rsi > 50 and rsi < 70
+    bullishSignals := bullishSignals + 15
+else if rsi < 50 and rsi > 30
+    bearishSignals := bearishSignals + 15
+
+// Confirmation 3: MACD
+if macdLine > signalLine
+    bullishSignals := bullishSignals + 15
+else
+    bearishSignals := bearishSignals + 15
+
+// Confirmation 4: Bollinger Bands Position
+if close > bbMiddle
+    bullishSignals := bullishSignals + 10
+else
+    bearishSignals := bearishSignals + 10
+
+// Confirmation 5: Volume
+if volumeSpike and close > open
+    bullishSignals := bullishSignals + 10
+else if volumeSpike and close < open
+    bearishSignals := bearishSignals + 10
+
+// Confirmation 6: Stochastic
+if stochK > 50 and stochD > 50
+    bullishSignals := bullishSignals + 10
+else if stochK < 50 and stochD < 50
+    bearishSignals := bearishSignals + 10
+
+// Confirmation 7: Distance to Key EMAs
+emaDistance = math.abs((close - ema50) / close * 100)
+if close > ema50 and emaDistance < 5
+    bullishSignals := bullishSignals + 10
+else if close < ema50 and emaDistance < 5
+    bearishSignals := bearishSignals + 10
+
+// Confirmation 8: Reversal Candles
+if isHammer or isBullishEngulfing
+    bullishSignals := bullishSignals + 10
+if isShootingStar or isBearishEngulfing
+    bearishSignals := bearishSignals + 10
+
+// Confirmation 9: Support/Resistance
+pivotLow = ta.pivothigh(high, 5, 5)
+pivotHigh = ta.pivotlow(low, 5, 5)
+if not na(pivotLow) and close > pivotLow
+    bullishSignals := bullishSignals + 5
+if not na(pivotHigh) and close < pivotHigh
+    bearishSignals := bearishSignals + 5
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// PROBABILITY CALCULATIONS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+totalSignals = bullishSignals + bearishSignals
+bullishProbability = totalSignals > 0 ? bullishSignals / totalSignals * 100 : 50
+bearishProbability = totalSignals > 0 ? bearishSignals / totalSignals * 100 : 50
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// DYNAMIC TARGET LEVELS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+var float target1 = na
+var float target2 = na
+var float target3 = na
+var float stopLoss = na
+
+if bullishProbability > 60
+    target1 := bbUpper
+    target2 := bbUpper + (bbUpper - bbLower) * 0.5
+    target3 := bbUpper + (bbUpper - bbLower) * 1.0
+    stopLoss := bbLower
+else if bearishProbability > 60
+    target1 := bbLower
+    target2 := bbLower - (bbUpper - bbLower) * 0.5
+    target3 := bbLower - (bbUpper - bbLower) * 1.0
+    stopLoss := bbUpper
+else
+    // Sideways market
+    target1 := na
+    target2 := na
+    target3 := na
+    stopLoss := na
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// ESTIMATED TIME CALCULATION
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+estimatedCandles = math.round(averageCandlesPerMove * (1 - (math.abs(bullishProbability - 50) / 50)))
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// TRADING SIGNALS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+enterLong = bullishProbability >= 70 and 
+           bullishSignals >= 50 and 
+           volumeSpike and 
+           close > ema21
+
+enterShort = bearishProbability >= 70 and 
+            bearishSignals >= 50 and 
+            volumeSpike and 
+            close < ema21
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// RISK MANAGEMENT
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+riskAmount = capital * (riskPercentage / 100)
+positionSize = stopLoss != na ? riskAmount / math.abs(close - stopLoss) : 0
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// VISUAL PLOTS AND SHAPES
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+// Plot EMAs
+plot(ema9, "EMA 9", color=color.orange, linewidth=1)
+plot(ema21, "EMA 21", color=color.yellow, linewidth=1)
+plot(ema50, "EMA 50", color=color.blue, linewidth=1)
+plot(ema200, "EMA 200", color=color.red, linewidth=2)
+
+// Plot Bollinger Bands
+p1 = plot(bbUpper, "BB Upper", color=color.gray, linewidth=1)
+p2 = plot(bbMiddle, "BB Middle", color=color.gray, linewidth=1)
+p3 = plot(bbLower, "BB Lower", color=color.gray, linewidth=1)
+fill(p1, p3, color.new(color.gray, 95), title="Bollinger Bands Background")
+
+// Plot signals
+plotshape(enableSignals and enterLong, title="Long Entry", location=location.belowbar, 
+          color=color.green, style=shape.triangleup, size=size.small)
+plotshape(enableSignals and enterShort, title="Short Entry", location=location.abovebar, 
+          color=color.red, style=shape.triangledown, size=size.small)
+
+// Plot target levels when enabled
+line1 = enableTargets and not na(target1) ? line.new(bar_index - 1, target1, bar_index, target1, color=color.green, width=1, extend=extend.right) : na
+line2 = enableTargets and not na(target2) ? line.new(bar_index - 1, target2, bar_index, target2, color=color.green, width=1, extend=extend.right) : na
+line3 = enableTargets and not na(target3) ? line.new(bar_index - 1, target3, bar_index, target3, color=color.green, width=1, extend=extend.right) : na
+stopLine = enableTargets and not na(stopLoss) ? line.new(bar_index - 1, stopLoss, bar_index, stopLoss, color=color.red, width=1, extend=extend.right) : na
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// INFORMATION LABELS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+if barstate.islast and enableLabels
+    labelText = "Prob Bullish: " + str.tostring(bullishProbability, "#.##") + "%\n" +
+                "Prob Bearish: " + str.tostring(bearishProbability, "#.##") + "%\n" +
+                "Estimated Time: " + str.tostring(estimatedCandles) + " candles\n" +
+                "Entry: " + str.tostring(close, "#.####") + "\n"
+    
+    if not na(target1)
+        labelText := labelText + "TP1: " + str.tostring(target1, "#.####") + "\n"
+    if not na(target2)
+        labelText := labelText + "TP2: " + str.tostring(target2, "#.####") + "\n"
+    if not na(target3)
+        labelText := labelText + "TP3: " + str.tostring(target3, "#.####") + "\n"
+    if not na(stopLoss)
+        labelText := labelText + "Stop: " + str.tostring(stopLoss, "#.####")
+    
+    label.new(bar_index, high, 
+             text=labelText,
+             color=enterLong ? color.green : enterShort ? color.red : color.gray,
+             textcolor=color.white,
+             style=label.style_label_center,
+             size=size.normal)
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// RISK MANAGEMENT LABEL
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+if barstate.islast and enableRiskManagement and (enterLong or enterShort)
+    riskLabel = "RECOMMENDATION:\n" +
+                "Entry: " + str.tostring(close, "#.####") + "\n" +
+                "Position Size: " + str.tostring(positionSize, "#.###") + "\n" +
+                "Risk: " + str.tostring(riskAmount, "#.##") + "€\n"
+    
+    if not na(target1) and not na(stopLoss)
+        riskLabel := riskLabel + "R/R Ratio: 1:" + str.tostring(math.abs(target1 - close) / math.abs(close - stopLoss), "#.#")
+    
+    label.new(bar_index, low,
+             text=riskLabel,
+             color=enterLong ? color.green : color.red,
+             style=label.style_label_up,
+             textcolor=color.white)
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// ANALYSIS TABLE
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+var table signalTable = table.new(position.top_right, 5, 10)
+
+if barstate.islast and enableTable
+    table.cell(signalTable, 0, 0, "REAL-TIME ANALYSIS", 
+               bgcolor=color.blue, text_color=color.white)
+    table.cell(signalTable, 0, 1, "Bullish Prob:", 
+               bgcolor=color.gray)
+    table.cell(signalTable, 1, 1, str.tostring(bullishProbability, "#.##") + "%", 
+               bgcolor=bullishProbability > 60 ? color.green : color.gray)
+    table.cell(signalTable, 0, 2, "Bearish Prob:", 
+               bgcolor=color.gray)
+    table.cell(signalTable, 1, 2, str.tostring(bearishProbability, "#.##") + "%", 
+               bgcolor=bearishProbability > 60 ? color.red : color.gray)
+    table.cell(signalTable, 0, 3, "Confidence:", 
+               bgcolor=color.gray)
+    table.cell(signalTable, 1, 3, str.tostring(math.max(bullishProbability, bearishProbability), "#.##") + "%", 
+               bgcolor=color.orange)
+    table.cell(signalTable, 0, 4, "Est. Time:", 
+               bgcolor=color.gray)
+    table.cell(signalTable, 1, 4, str.tostring(estimatedCandles) + " candles", 
+               bgcolor=color.purple)
+    table.cell(signalTable, 0, 5, "Signal Strength:", 
+               bgcolor=color.gray)
+    table.cell(signalTable, 1, 5, str.tostring(bullishSignals, "#.##") + "/" + str.tostring(bearishSignals, "#.##"), 
+               bgcolor=color.yellow)
+    table.cell(signalTable, 0, 6, "Position Size:", 
+               bgcolor=color.gray)
+    table.cell(signalTable, 1, 6, str.tostring(positionSize, "#.###"), 
+               bgcolor=color.aqua)
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// ALERT CONDITIONS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+alertcondition(enterLong, title="BUY Signal", message="{{ticker}} - LONG ENTRY - Prob: {{plot_0}}%")
+alertcondition(enterShort, title="SELL Signal", message="{{ticker}} - SHORT ENTRY - Prob: {{plot_1}}%")
+
+// Alerts for target levels
+alertcondition(not na(target1) and close >= target1 and bullishProbability > 60, 
+               title="TP1 Reached", 
+               message="{{ticker}} - TARGET 1 REACHED")
+
+alertcondition(not na(target2) and close >= target2 and bullishProbability > 60, 
+               title="TP2 Reached", 
+               message="{{ticker}} - TARGET 2 REACHED")
+
+alertcondition(not na(target3) and close >= target3 and bullishProbability > 60, 
+               title="TP3 Reached", 
+               message="{{ticker}} - TARGET 3 REACHED")
+
+alertcondition(not na(stopLoss) and close <= stopLoss and bullishProbability > 60, 
+               title="Stop Loss Hit (Long)", 
+               message="{{ticker}} - STOP LOSS HIT ON LONG POSITION")
+
+alertcondition(not na(stopLoss) and close >= stopLoss and bearishProbability > 60, 
+               title="Stop Loss Hit (Short)", 
+               message="{{ticker}} - STOP LOSS HIT ON SHORT POSITION")
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// PLOTTING PROBABILITY VALUES FOR ALERTS
+// ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+plot(bullishProbability, "Bullish Probability", color=color.green, display=display.none)
+plot(bearishProbability, "Bearish Probability", color=color.red, display=display.none)
